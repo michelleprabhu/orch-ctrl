@@ -1,6 +1,8 @@
 from fastapi import FastAPI, HTTPException
 from fastapi import Query
 from fastapi import Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 import os, asyncio, time, uuid, json
@@ -14,6 +16,17 @@ except Exception:
     buffer_manager = None
 
 app = FastAPI(title="O-GUI")
+
+# Configure CORS (env: ORCHESTRATOR_GUI_CORS="http://localhost:5173,https://app.example.com" or "*")
+_cors_env = os.getenv("ORCHESTRATOR_GUI_CORS", "*")
+_allow_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allow_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 ORCHESTRATOR_ID = os.getenv("ORCHESTRATOR_ID", "orch-001")
 ORCH_HTTP_PORT = int(os.getenv("ORCHESTRATOR_HTTP_PORT", "8011"))  # where O-CCS listens
@@ -74,6 +87,22 @@ async def _startup_bg_tasks():
 
 
 # --- simple status + config  ---
+@app.get("/")
+def index():
+    return {
+        "service": "o-gui",
+        "ok": True,
+        "orchestrator_id": ORCHESTRATOR_ID,
+        "endpoints": [
+            "/healthz",
+            "/status",
+            "/config",
+            "/process_prompt",
+            "/docs",
+        ],
+        "ui": os.getenv("ORCHESTRATOR_GUI_STATIC_MOUNT", "/ui"),
+    }
+
 @app.get("/healthz")
 def healthz():
     cfg = orchestrator_config.get_config()
@@ -234,6 +263,12 @@ def active_user(user_id: str):
     if not item:
         raise HTTPException(404, "unknown user_id")
     return item
+
+# Optional: serve built frontend if directory is provided (mounted after routes to avoid shadowing)
+_STATIC_DIR = os.getenv("ORCHESTRATOR_GUI_STATIC_DIR")
+_STATIC_MOUNT = os.getenv("ORCHESTRATOR_GUI_STATIC_MOUNT", "/ui")
+if _STATIC_DIR and os.path.isdir(_STATIC_DIR):
+    app.mount(_STATIC_MOUNT, StaticFiles(directory=_STATIC_DIR, html=True), name="static")
 
 # --- background 'agent' task (demo only) ---
 async def _run_agent(prompt_id: str, user_id: str, prompt: str, meta: dict):

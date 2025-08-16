@@ -1,5 +1,7 @@
 # controller/c_gui.py
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 import os
@@ -14,6 +16,17 @@ from controller.utils.provisioning import send_provisioning_to
 from controller.utils.buffer_manager import controller_buffers  # shared singleton
 
 app = FastAPI(title="Controller GUI")
+
+# Configure CORS (env: CONTROLLER_GUI_CORS="http://localhost:5173,https://app.example.com" or "*")
+_cors_env = os.getenv("CONTROLLER_GUI_CORS", "*")
+_allow_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allow_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # ---------- Models ----------
 class OrchestratorCreate(BaseModel):
@@ -46,6 +59,21 @@ def _ocx_get(path: str, params: str = ""):
         raise HTTPException(status_code=502, detail=f"OCS proxy error: {e}")
 
 # ---------- Config-backed org CRUD ----------
+@app.get("/")
+def index():
+    return {
+        "service": "c-gui",
+        "ok": True,
+        "endpoints": [
+            "/healthz",
+            "/organizations",
+            "/orchestrators",
+            "/activities",
+            "/docs",
+        ],
+        "ui": os.getenv("CONTROLLER_GUI_STATIC_MOUNT", "/ui"),
+    }
+
 @app.get("/organizations")
 def list_orgs():
     # ensure we read the freshest presence/status persisted by C-OCS
@@ -128,6 +156,10 @@ def orchestrators_live():
 def controller_buffer_stats():
     return _ocx_get("/ocx/buffer_stats")
 
+@app.get("/o_config/{org_id}")
+def o_config_snapshot(org_id: str):
+    return _ocx_get(f"/ocx/o_config/{org_id}")
+
 
 @app.get("/healthz")
 def healthz():
@@ -149,6 +181,12 @@ def controller_activities(limit: int = 50, offset: int = 0):
 @app.post("/login")
 def login():
     return {"status": "logged_in", "user": "admin"}
+
+# Optional: serve built frontend if directory is provided (mounted after routes to avoid shadowing)
+_STATIC_DIR = os.getenv("CONTROLLER_GUI_STATIC_DIR")
+_STATIC_MOUNT = os.getenv("CONTROLLER_GUI_STATIC_MOUNT", "/ui")
+if _STATIC_DIR and os.path.isdir(_STATIC_DIR):
+    app.mount(_STATIC_MOUNT, StaticFiles(directory=_STATIC_DIR, html=True), name="static")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8002)
