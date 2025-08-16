@@ -1,0 +1,17 @@
+while true; do
+  clear
+  date
+  echo "=== :8001 parent + children (server side only) ==="
+  # Show the parent LISTEN
+  netstat -anp tcp | awk '$4 ~ /\.8001$/ && $6=="LISTEN"'
+  echo
+  echo "[Children] ESTABLISHED (server side only):"
+  # List just the server-side accepted sockets
+  netstat -anp tcp | awk '$4 ~ /\.8001$/ && $6=="ESTABLISHED"'
+  # Count children
+  KIDS=$(netstat -anp tcp | awk '$4 ~ /\.8001$/ && $6=="ESTABLISHED"{c++} END{print c+0}')
+  echo
+  echo "Child sockets: $KIDS"
+  echo "Total (1 parent + children): $((1 + KIDS))"
+  sleep 0.2
+done
